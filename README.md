@@ -1,76 +1,90 @@
-# 📚 EduPortal — Firebase Demo
+# 🏫 JSS Tailoring Akademi — Firebase Learning Portal
 
-A small learning-portal web app built on **Firebase**. It supports two roles:
+A working education platform built on **Firebase**, using the JSS Tailoring Akademi
+design system. Two roles, one codebase, no build step.
 
-- **Lecturer** — upload materials (dummy notes and/or files) and create assignments.
-- **Student** — view/download materials, and view/submit assignments.
+| Role | What they can do |
+|------|------------------|
+| **Lecturer** | Upload learning materials (typed notes and/or a file) · create assignments with due dates and marks · review every student submission grouped by assignment |
+| **Student** | Browse, search, read and download materials · read assignment briefs · submit work (text and/or a file) and see what's still outstanding |
 
-Everything runs client-side using the Firebase JavaScript SDK — no build step, no server.
+Both roles sign up and log in with email + password, and every page is gated by role.
 
-## Features
+## Pages
 
-| Area | What you can do |
-|------|-----------------|
-| **Auth** | Sign up / log in with email + password. Pick a role (lecturer or student) at sign-up. |
-| **Lecturer** | Upload materials as typed notes or file attachments · create assignments with a due date · view student submissions per assignment. |
-| **Student** | Browse & download all materials · read assignments · submit an answer (text and/or file). |
+```
+index.html                 Marketing landing page
+login.html                 Log in / sign up (with role picker)
+
+lecturer-dashboard.html    Live metrics + recent activity
+lecturer-materials.html    Upload material  →  browse published materials
+lecturer-assignments.html  Create assignment →  see submission counts
+lecturer-submissions.html  All submissions, grouped by assignment
+
+student-dashboard.html     Metrics, upcoming deadlines, latest materials
+student-materials.html     Search / read / download materials
+student-assignments.html   Read briefs, submit work in a modal
+
+404.html                   Not-found page
+```
 
 ## Tech
 
-- **Firebase Authentication** — Email/Password sign-in.
-- **Cloud Firestore** — stores users, materials, assignments and submissions.
-- **Firebase Storage** — stores optional file attachments (materials & submissions).
+- **Firebase Authentication** — email/password sign-in.
+- **Cloud Firestore** — users, materials, assignments, submissions.
+- **Firebase Storage** — optional file attachments for materials and submissions.
 - **Firebase Hosting** — serves the static site.
 
-## Data model (Firestore)
+Plain ES modules loaded from the Firebase CDN. No bundler, no framework, no `npm install`.
+
+## Data model
 
 ```
-users/{uid}          { displayName, email, role, createdAt }
-materials/{id}       { title, description, content, fileUrl?, fileName?, filePath?,
-                       createdBy, createdByName, createdAt }
-assignments/{id}     { title, description, dueDate, createdBy, createdByName, createdAt }
-submissions/{id}     { assignmentId, assignmentTitle, studentId, studentName,
-                       content, fileUrl?, fileName?, filePath?, submittedAt }
+users/{uid}        { displayName, email, role, createdAt }
+materials/{id}     { title, subject, description, content,
+                     fileUrl?, fileName?, fileSize?, filePath?,
+                     createdBy, createdByName, createdAt }
+assignments/{id}   { title, subject, description, dueDate, totalMarks,
+                     createdBy, createdByName, createdAt }
+submissions/{id}   { assignmentId, assignmentTitle, studentId, studentName,
+                     content, fileUrl?, fileName?, fileSize?, filePath?,
+                     submittedAt }
 ```
+
+`role` on the user's profile is what the security rules read to decide who may
+create materials/assignments (lecturers) and who may create submissions (students).
 
 ## Setup
 
 1. **Create a Firebase project** at <https://console.firebase.google.com>.
 
-2. **Add a Web app** to the project, and copy the generated config into
-   [`js/firebase-config.js`](js/firebase-config.js), replacing the placeholder values.
+2. **Add a Web app**, then paste the generated config into
+   [`js/firebase-config.js`](js/firebase-config.js), replacing the placeholders.
 
-3. **Enable the services** in the Firebase console:
+3. **Enable the services** in the console:
    - **Authentication → Sign-in method → Email/Password → Enable**
-   - **Firestore Database → Create database** (start in production mode; rules are provided)
-   - **Storage** → Get started (optional — only needed for file attachments; requires the
-     Blaze plan on newer projects. Typed notes work without it.)
+   - **Firestore Database → Create database** (production mode — rules are in this repo)
+   - **Storage → Get started** *(optional — only needed for file attachments)*
 
-4. **Deploy the security rules** (recommended):
+4. **Deploy the rules:**
 
    ```bash
    npm install -g firebase-tools
    firebase login
-   firebase use --add            # select your project
+   firebase use --add          # pick your project
    firebase deploy --only firestore:rules,storage
    ```
 
 ## Run locally
 
-The app uses ES modules, so open it through a local server (not `file://`):
+The app uses ES modules, so it must be served over HTTP — opening the files
+directly with `file://` will not work.
 
 ```bash
-# any static server works, e.g.:
 npx serve .
 # or
 python3 -m http.server 5000
-```
-
-Then visit the printed URL and open `index.html`.
-
-Or use the Firebase CLI:
-
-```bash
+# or
 firebase serve --only hosting
 ```
 
@@ -80,10 +94,22 @@ firebase serve --only hosting
 firebase deploy
 ```
 
-## Notes
+## Try it out
 
-- Roles are stored on the user's Firestore profile and enforced by the security rules
-  in [`firestore.rules`](firestore.rules) — lecturers can create materials/assignments,
-  students can create submissions.
-- If you don't want to enable Storage, just use the **Notes** field for materials and the
-  **text answer** for submissions; both work on the free Spark plan.
+1. Sign up as a **Lecturer** → upload a material and create an assignment.
+2. Log out, sign up as a **Student** (a different email) → the material and
+   assignment are there. Download the notes, then submit your work.
+3. Log back in as the lecturer → the submission shows up under **Submissions**,
+   flagged on time or late.
+
+## Notes & current limits
+
+- **Storage is optional.** Typed notes and text submissions work on the free Spark
+  plan. File attachments need Storage enabled (Blaze plan on newer projects); if it
+  isn't enabled the app shows a friendly message instead of breaking.
+- **Everyone sees everything.** There are no course enrolments yet — all materials
+  and assignments are visible to all signed-in users. Adding a `courseId` to the
+  documents and the rules is the natural next step.
+- **One submission per assignment.** The student UI hides the submit button after
+  turning work in; there's no re-submit or edit flow yet.
+- **No grading.** Lecturers can read submissions but not yet score them.
