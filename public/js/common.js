@@ -265,11 +265,47 @@ export async function fetchAll(table, orderColumn = "created_at") {
 /**
  * Upload to a private bucket. Returns the columns to store on the row —
  * the path, not a URL, because links are signed on demand at download time.
+ *
+ * The upload is brokered by the /api/upload-url Worker, which checks the
+ * caller's role and the file's size and extension before issuing a signed
+ * URL, and picks the storage path itself. If Functions aren't running
+ * (plain static hosting), this falls back to a direct RLS-guarded upload.
  */
-export async function uploadFile(bucket, folder, file) {
-  const safeName = file.name.replace(/[^\w.\-]+/g, "_");
-  const path = `${folder}/${Date.now()}_${safeName}`;
+export async function uploadFile(bucket, file) {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
 
+  if (session) {
+    const res = await fetch("/api/upload-url", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({ bucket, name: file.name, size: file.size, type: file.type }),
+    }).catch(() => null);
+
+    if (res?.ok) {
+      const { path, token } = await res.json();
+      const { error } = await supabase.storage
+        .from(bucket)
+        .uploadToSignedUrl(path, token, file);
+      if (error) throw error;
+      return { file_path: path, file_name: file.name, file_size: file.size };
+    }
+
+    // The Worker ran and refused (too big, wrong type, wrong role) — surface
+    // its reason rather than silently retrying a direct upload.
+    if (res && res.status !== 404) {
+      const { error: reason } = await res.json().catch(() => ({}));
+      throw new Error(reason || "Upload was rejected.");
+    }
+  }
+
+  // Fallback: no Functions runtime. Storage RLS still applies.
+  const safeName = file.name.replace(/[^\w.\-]+/g, "_");
+  const path = `${session?.user?.id || "anonymous"}/${Date.now()}_${safeName}`;
   const { error } = await supabase.storage
     .from(bucket)
     .upload(path, file, { cacheControl: "3600", upsert: false });

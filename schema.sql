@@ -216,10 +216,19 @@ create policy "material files writable by lecturers"
   with check (bucket_id = 'materials' and public.is_lecturer());
 
 -- Lecturers can read every submission file; students only their own uploads.
+--
+-- Ownership is decided by the first path segment (the uploader's user id),
+-- not by storage.objects.owner. Uploads are brokered by the /api/upload-url
+-- Worker using the service-role key, so `owner` is the service role rather
+-- than the student — the path is the reliable signal, and the Worker is what
+-- guarantees a user can only ever be given a path under their own id.
 drop policy if exists "submission files readable" on storage.objects;
 create policy "submission files readable"
   on storage.objects for select to authenticated
-  using (bucket_id = 'submissions' and (public.is_lecturer() or owner = auth.uid()));
+  using (
+    bucket_id = 'submissions'
+    and (public.is_lecturer() or (storage.foldername(name))[1] = auth.uid()::text)
+  );
 
 drop policy if exists "submission files writable by students" on storage.objects;
 create policy "submission files writable by students"

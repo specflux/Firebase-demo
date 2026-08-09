@@ -13,3 +13,7 @@ dist/
 # OS
 .DS_Store
 Thumbs.db
+
+# Cloudflare
+.dev.vars
+.wrangler/

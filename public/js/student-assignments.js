@@ -164,7 +164,7 @@ submitForm.addEventListener("submit", async (e) => {
   setMessage(submitMessage, file ? "Uploading your work…" : "Submitting…");
 
   try {
-    const fileData = file ? await uploadFile("submissions", user.id, file) : {};
+    const fileData = file ? await uploadFile("submissions", file) : {};
 
     const { error } = await supabase.from("submissions").insert({
       assignment_id: activeAssignment.id,

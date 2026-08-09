@@ -61,7 +61,7 @@ form.addEventListener("submit", async (e) => {
   setMessage(message, file ? "Uploading file…" : "Publishing…");
 
   try {
-    const fileData = file ? await uploadFile("materials", user.id, file) : {};
+    const fileData = file ? await uploadFile("materials", file) : {};
 
     const { error } = await supabase.from("materials").insert({
       title,
