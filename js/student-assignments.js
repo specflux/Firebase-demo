@@ -1,25 +1,19 @@
 // Student → read assignments and submit work (text and/or a file).
 import {
-  db,
+  supabase,
   requireAuth,
   esc,
   fmtRelative,
+  dateOnly,
   isOverdue,
   toast,
   setMessage,
   friendlyError,
   fetchAll,
   uploadFile,
+  wireFileDownloads,
   initDropzone,
 } from "./common.js";
-import {
-  addDoc,
-  collection,
-  getDocs,
-  query,
-  where,
-  serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const listEl = document.getElementById("assignments-list");
 const modal = document.getElementById("submit-modal");
@@ -50,10 +44,12 @@ document.getElementById("browse-btn").addEventListener("click", () => fileInput.
 async function load() {
   try {
     assignments = await fetchAll("assignments");
-    const snap = await getDocs(
-      query(collection(db, "submissions"), where("studentId", "==", user.uid))
-    );
-    mySubmissions = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const { data, error } = await supabase
+      .from("submissions")
+      .select("*")
+      .eq("student_id", user.id);
+    if (error) throw error;
+    mySubmissions = data || [];
   } catch (err) {
     listEl.innerHTML = `<div class="empty-state">${esc(friendlyError(err))}</div>`;
     return;
@@ -67,7 +63,7 @@ function render() {
     return;
   }
 
-  const byId = new Map(mySubmissions.map((s) => [s.assignmentId, s]));
+  const byId = new Map(mySubmissions.map((s) => [s.assignment_id, s]));
   listEl.innerHTML = `<div class="grid-2">${assignments
     .map((a) => card(a, byId.get(a.id)))
     .join("")}</div>`;
@@ -75,10 +71,11 @@ function render() {
   listEl.querySelectorAll("[data-submit]").forEach((btn) => {
     btn.addEventListener("click", () => openModal(btn.dataset.submit));
   });
+  wireFileDownloads(listEl);
 }
 
 function card(a, submission) {
-  const overdue = isOverdue(a.dueDate);
+  const overdue = isOverdue(a.due_date);
 
   let status;
   if (submission) status = `<span class="status-pill success">✓ Submitted</span>`;
@@ -89,13 +86,15 @@ function card(a, submission) {
   if (submission) {
     action = `
       <div class="submission-item">
-        <span class="meta-line">Turned in ${fmtRelative(submission.submittedAt)}</span>
+        <span class="meta-line">Turned in ${fmtRelative(submission.submitted_at)}</span>
         ${submission.content ? `<pre class="note-body">${esc(submission.content)}</pre>` : ""}
         ${
-          submission.fileUrl
-            ? `<a class="btn btn-secondary" href="${esc(submission.fileUrl)}" target="_blank" rel="noopener">
-                 📎 ${esc(submission.fileName)}
-               </a>`
+          submission.file_path
+            ? `<div class="quick-actions">
+                 <button class="btn btn-secondary" data-file="${esc(submission.file_path)}" data-bucket="submissions">
+                   📎 ${esc(submission.file_name)}
+                 </button>
+               </div>`
             : ""
         }
       </div>`;
@@ -114,8 +113,8 @@ function card(a, submission) {
       <h3>${esc(a.title)}</h3>
       <p>${esc(a.description)}</p>
       <div class="breadcrumbs">
-        ${esc(a.createdByName)} • Due ${a.dueDate ? esc(a.dueDate) : "—"}
-        ${a.totalMarks ? ` • ${esc(a.totalMarks)} marks` : ""}
+        ${esc(a.created_by_name)} • Due ${a.due_date ? esc(dateOnly(a.due_date)) : "—"}
+        ${a.total_marks ? ` • ${esc(a.total_marks)} marks` : ""}
       </div>
       ${action}
     </article>`;
@@ -165,17 +164,17 @@ submitForm.addEventListener("submit", async (e) => {
   setMessage(submitMessage, file ? "Uploading your work…" : "Submitting…");
 
   try {
-    const fileData = file ? await uploadFile(`submissions/${user.uid}`, file) : {};
+    const fileData = file ? await uploadFile("submissions", user.id, file) : {};
 
-    await addDoc(collection(db, "submissions"), {
-      assignmentId: activeAssignment.id,
-      assignmentTitle: activeAssignment.title,
-      studentId: user.uid,
-      studentName: profile.displayName || user.email,
+    const { error } = await supabase.from("submissions").insert({
+      assignment_id: activeAssignment.id,
+      assignment_title: activeAssignment.title,
+      student_id: user.id,
+      student_name: profile.full_name || user.email,
       content: text,
       ...fileData,
-      submittedAt: serverTimestamp(),
     });
+    if (error) throw error;
 
     closeModal();
     toast("Submission received");

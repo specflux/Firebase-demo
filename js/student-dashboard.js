@@ -1,19 +1,14 @@
 // Student → overview of what's available and what's still outstanding.
 import {
-  db,
+  supabase,
   requireAuth,
   esc,
   fmtDate,
+  dateOnly,
   isOverdue,
   friendlyError,
   fetchAll,
 } from "./common.js";
-import {
-  collection,
-  getDocs,
-  query,
-  where,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const { user } = await requireAuth("student");
 
@@ -28,13 +23,15 @@ const fill = (id, html) => {
 };
 
 try {
-  const [materials, assignments, subSnap] = await Promise.all([
+  const [materials, assignments, subsResult] = await Promise.all([
     fetchAll("materials"),
     fetchAll("assignments"),
-    getDocs(query(collection(db, "submissions"), where("studentId", "==", user.uid))),
+    supabase.from("submissions").select("assignment_id").eq("student_id", user.id),
   ]);
 
-  const submittedIds = new Set(subSnap.docs.map((d) => d.data().assignmentId));
+  if (subsResult.error) throw subsResult.error;
+
+  const submittedIds = new Set((subsResult.data || []).map((s) => s.assignment_id));
   const pending = assignments.filter((a) => !submittedIds.has(a.id));
 
   set("metric-materials", materials.length);
@@ -44,9 +41,9 @@ try {
 
   /* Upcoming deadlines — outstanding work, soonest due date first. */
   const upcoming = [...pending].sort((a, b) => {
-    if (!a.dueDate) return 1;
-    if (!b.dueDate) return -1;
-    return a.dueDate.localeCompare(b.dueDate);
+    if (!a.due_date) return 1;
+    if (!b.due_date) return -1;
+    return String(a.due_date).localeCompare(String(b.due_date));
   });
 
   fill(
@@ -55,13 +52,19 @@ try {
       ? upcoming
           .slice(0, 5)
           .map((a) => {
-            const overdue = isOverdue(a.dueDate);
+            const overdue = isOverdue(a.due_date);
             return `<li>
               <span>${esc(a.title)}<br /><span class="meta-line">${esc(
                 a.subject || "General"
               )}</span></span>
               <span class="status-pill ${overdue ? "danger" : "warning"}">
-                ${overdue ? "Overdue" : a.dueDate ? `Due ${esc(a.dueDate)}` : "No due date"}
+                ${
+                  overdue
+                    ? "Overdue"
+                    : a.due_date
+                    ? `Due ${esc(dateOnly(a.due_date))}`
+                    : "No due date"
+                }
               </span>
             </li>`;
           })
@@ -78,9 +81,9 @@ try {
           .map(
             (m) => `<li>
               <span>${esc(m.title)}<br /><span class="meta-line">${esc(
-                m.createdByName
+                m.created_by_name
               )}</span></span>
-              <span class="meta-line">${fmtDate(m.createdAt)}</span>
+              <span class="meta-line">${fmtDate(m.created_at)}</span>
             </li>`
           )
           .join("")

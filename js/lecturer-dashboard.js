@@ -1,20 +1,15 @@
 // Lecturer → overview metrics and recent activity, all from live data.
 import {
-  db,
+  supabase,
   requireAuth,
   esc,
   fmtDate,
   fmtRelative,
+  dateOnly,
   isOverdue,
   friendlyError,
   fetchAll,
 } from "./common.js";
-import {
-  collection,
-  getDocs,
-  query,
-  where,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 await requireAuth("lecturer");
 
@@ -29,21 +24,20 @@ const fill = (id, html) => {
 };
 
 try {
-  const [materials, assignments, subSnap, studentSnap] = await Promise.all([
+  const [materials, assignments, subsResult, studentsResult] = await Promise.all([
     fetchAll("materials"),
     fetchAll("assignments"),
-    getDocs(collection(db, "submissions")),
-    getDocs(query(collection(db, "users"), where("role", "==", "student"))),
+    supabase.from("submissions").select("*").order("submitted_at", { ascending: false }),
+    supabase.from("profiles").select("*", { count: "exact", head: true }).eq("role", "student"),
   ]);
 
-  const submissions = subSnap.docs
-    .map((d) => ({ id: d.id, ...d.data() }))
-    .sort((a, b) => (b.submittedAt?.seconds || 0) - (a.submittedAt?.seconds || 0));
+  if (subsResult.error) throw subsResult.error;
+  const submissions = subsResult.data || [];
 
   set("metric-materials", materials.length);
   set("metric-assignments", assignments.length);
   set("metric-submissions", submissions.length);
-  set("metric-students", studentSnap.size);
+  set("metric-students", studentsResult.count ?? 0);
 
   /* Recent submissions */
   fill(
@@ -53,10 +47,10 @@ try {
           .slice(0, 5)
           .map(
             (s) => `<li>
-              <span>${esc(s.studentName)}<br /><span class="meta-line">${esc(
-                s.assignmentTitle || "Assignment"
+              <span>${esc(s.student_name)}<br /><span class="meta-line">${esc(
+                s.assignment_title || "Assignment"
               )}</span></span>
-              <span class="meta-line">${fmtRelative(s.submittedAt)}</span>
+              <span class="meta-line">${fmtRelative(s.submitted_at)}</span>
             </li>`
           )
           .join("")
@@ -65,7 +59,7 @@ try {
 
   /* Assignments with submission counts */
   const counts = submissions.reduce((acc, s) => {
-    acc[s.assignmentId] = (acc[s.assignmentId] || 0) + 1;
+    acc[s.assignment_id] = (acc[s.assignment_id] || 0) + 1;
     return acc;
   }, {});
 
@@ -76,10 +70,10 @@ try {
           .slice(0, 5)
           .map((a) => {
             const n = counts[a.id] || 0;
-            const closed = isOverdue(a.dueDate);
+            const closed = isOverdue(a.due_date);
             return `<li>
               <span>${esc(a.title)}<br /><span class="meta-line">Due ${
-                a.dueDate ? esc(a.dueDate) : "—"
+                a.due_date ? esc(dateOnly(a.due_date)) : "—"
               }</span></span>
               <span class="status-pill ${closed ? "danger" : n ? "success" : "warning"}">
                 ${closed ? "Closed" : `${n} in`}
@@ -101,7 +95,7 @@ try {
               <span>${esc(m.title)}<br /><span class="meta-line">${esc(
                 m.subject || "General"
               )}</span></span>
-              <span class="meta-line">${fmtDate(m.createdAt)}</span>
+              <span class="meta-line">${fmtDate(m.created_at)}</span>
             </li>`
           )
           .join("")

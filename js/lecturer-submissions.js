@@ -1,17 +1,15 @@
 // Lecturer → every submission, grouped under its assignment.
 import {
-  db,
+  supabase,
   requireAuth,
   esc,
   fmtRelative,
   fmtBytes,
+  dateOnly,
   friendlyError,
   fetchAll,
+  wireFileDownloads,
 } from "./common.js";
-import {
-  collection,
-  getDocs,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const listEl = document.getElementById("submissions-list");
 
@@ -22,25 +20,28 @@ let submissions = [];
 
 try {
   assignments = await fetchAll("assignments");
-  const snap = await getDocs(collection(db, "submissions"));
-  submissions = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const { data, error } = await supabase
+    .from("submissions")
+    .select("*")
+    .order("submitted_at", { ascending: false });
+  if (error) throw error;
+  submissions = data || [];
 } catch (err) {
   listEl.innerHTML = `<div class="empty-state">${esc(friendlyError(err))}</div>`;
   throw err;
 }
 
 /* ---------------- Metrics ---------------- */
+const isLate = (s, a) =>
+  !!a?.due_date && new Date(s.submitted_at) > new Date(`${dateOnly(a.due_date)}T23:59:59`);
+
 const byAssignment = new Map(assignments.map((a) => [a.id, a]));
-const lateCount = submissions.filter((s) => {
-  const a = byAssignment.get(s.assignmentId);
-  if (!a?.dueDate || !s.submittedAt?.toDate) return false;
-  return s.submittedAt.toDate() > new Date(`${a.dueDate}T23:59:59`);
-}).length;
+const lateCount = submissions.filter((s) => isLate(s, byAssignment.get(s.assignment_id))).length;
 
 document.getElementById("metric-total").textContent = submissions.length;
 document.getElementById("metric-assignments").textContent = assignments.length;
 document.getElementById("metric-students").textContent = new Set(
-  submissions.map((s) => s.studentId)
+  submissions.map((s) => s.student_id)
 ).size;
 document.getElementById("metric-late").textContent = lateCount;
 
@@ -49,12 +50,11 @@ if (!assignments.length) {
   listEl.innerHTML = `<div class="empty-state">No assignments yet. Create one to start collecting work.</div>`;
 } else {
   listEl.innerHTML = assignments.map(section).join("");
+  wireFileDownloads(listEl);
 }
 
 function section(a) {
-  const mine = submissions
-    .filter((s) => s.assignmentId === a.id)
-    .sort((x, y) => (y.submittedAt?.seconds || 0) - (x.submittedAt?.seconds || 0));
+  const mine = submissions.filter((s) => s.assignment_id === a.id);
 
   const body = mine.length
     ? mine.map((s) => row(s, a)).join("")
@@ -69,31 +69,29 @@ function section(a) {
         </span>
       </div>
       <div class="breadcrumbs" style="margin-bottom: 10px;">
-        ${esc(a.subject || "General")} • Due ${a.dueDate ? esc(a.dueDate) : "—"}
+        ${esc(a.subject || "General")} • Due ${a.due_date ? esc(dateOnly(a.due_date)) : "—"}
       </div>
       ${body}
     </section>`;
 }
 
 function row(s, a) {
-  const late =
-    a.dueDate && s.submittedAt?.toDate && s.submittedAt.toDate() > new Date(`${a.dueDate}T23:59:59`);
-
+  const late = isLate(s, a);
   return `
     <div class="submission-item">
       <div style="display:flex; justify-content:space-between; gap:12px; align-items:center;">
-        <strong>${esc(s.studentName)}</strong>
+        <strong>${esc(s.student_name)}</strong>
         <span class="status-pill ${late ? "danger" : "success"}">
-          ${late ? "Late" : "On time"} • ${fmtRelative(s.submittedAt)}
+          ${late ? "Late" : "On time"} • ${fmtRelative(s.submitted_at)}
         </span>
       </div>
       ${s.content ? `<pre class="note-body">${esc(s.content)}</pre>` : ""}
       ${
-        s.fileUrl
+        s.file_path
           ? `<div class="quick-actions">
-               <a class="btn btn-secondary" href="${esc(s.fileUrl)}" target="_blank" rel="noopener">
-                 📎 ${esc(s.fileName)}${s.fileSize ? ` (${fmtBytes(s.fileSize)})` : ""}
-               </a>
+               <button class="btn btn-secondary" data-file="${esc(s.file_path)}" data-bucket="submissions">
+                 📎 ${esc(s.file_name)}${s.file_size ? ` (${fmtBytes(s.file_size)})` : ""}
+               </button>
              </div>`
           : ""
       }

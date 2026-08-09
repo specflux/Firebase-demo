@@ -1,26 +1,11 @@
 // Login / signup for login.html
-import { auth, db, setMessage, friendlyError, homeFor } from "./common.js";
-import {
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  updateProfile,
-  onAuthStateChanged,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {
-  doc,
-  getDoc,
-  setDoc,
-  serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { supabase, setMessage, friendlyError, homeFor, loadProfile } from "./common.js";
 
 const loginForm = document.getElementById("login-form");
 const signupForm = document.getElementById("signup-form");
 const tabLogin = document.getElementById("tab-login");
 const tabSignup = document.getElementById("tab-signup");
 const message = document.getElementById("auth-message");
-
-// Someone who signs up/logs in here shouldn't bounce straight back out.
-let submitting = false;
 
 /* ---------------- Tabs ---------------- */
 function showTab(which) {
@@ -35,11 +20,10 @@ function showTab(which) {
 tabLogin.addEventListener("click", () => showTab("login"));
 tabSignup.addEventListener("click", () => showTab("signup"));
 
-// ?mode=signup opens straight on the signup tab (used by the homepage CTA).
 const params = new URLSearchParams(window.location.search);
 if (params.get("mode") === "signup") showTab("signup");
 if (params.get("error") === "profile") {
-  setMessage(message, "We couldn't find your profile. Please sign up again.", "error");
+  setMessage(message, "We couldn't load your profile. Please sign in again.", "error");
 }
 
 /* ---------------- Sign up ---------------- */
@@ -57,27 +41,36 @@ signupForm.addEventListener("submit", async (e) => {
     return;
   }
 
-  submitting = true;
   btn.disabled = true;
   setMessage(message, "Creating your account…");
 
   try {
-    const cred = await createUserWithEmailAndPassword(auth, email, password);
-    await updateProfile(cred.user, { displayName: name });
-
-    // The role lives on the profile document — security rules read it from here.
-    await setDoc(doc(db, "users", cred.user.uid), {
-      displayName: name,
+    // The name and role travel as user metadata; the `handle_new_user`
+    // trigger in schema.sql copies them into the profiles table.
+    const { data, error } = await supabase.auth.signUp({
       email,
-      role,
-      createdAt: serverTimestamp(),
+      password,
+      options: { data: { full_name: name, role } },
     });
+    if (error) throw error;
+
+    if (!data.session) {
+      // Email confirmation is switched on for this project.
+      signupForm.reset();
+      showTab("login");
+      setMessage(
+        message,
+        "Account created. Check your email to confirm it, then log in.",
+        "success"
+      );
+      return;
+    }
 
     window.location.replace(homeFor(role));
   } catch (err) {
-    submitting = false;
-    btn.disabled = false;
     setMessage(message, friendlyError(err), "error");
+  } finally {
+    btn.disabled = false;
   }
 });
 
@@ -89,29 +82,27 @@ loginForm.addEventListener("submit", async (e) => {
   const email = document.getElementById("login-email").value.trim();
   const password = document.getElementById("login-password").value;
 
-  submitting = true;
   btn.disabled = true;
   setMessage(message, "Signing you in…");
 
   try {
-    const cred = await signInWithEmailAndPassword(auth, email, password);
-    const snap = await getDoc(doc(db, "users", cred.user.uid));
-    const role = snap.exists() ? snap.data().role : "student";
-    window.location.replace(homeFor(role));
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+
+    const profile = await loadProfile(data.user);
+    window.location.replace(homeFor(profile?.role));
   } catch (err) {
-    submitting = false;
     btn.disabled = false;
     setMessage(message, friendlyError(err), "error");
   }
 });
 
 /* ---------------- Already signed in? ---------------- */
-onAuthStateChanged(auth, async (user) => {
-  if (!user || submitting) return;
-  try {
-    const snap = await getDoc(doc(db, "users", user.uid));
-    if (snap.exists()) window.location.replace(homeFor(snap.data().role));
-  } catch {
-    /* stay on the login page and let them try again */
-  }
-});
+const {
+  data: { session },
+} = await supabase.auth.getSession();
+
+if (session) {
+  const profile = await loadProfile(session.user);
+  if (profile) window.location.replace(homeFor(profile.role));
+}

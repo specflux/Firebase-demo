@@ -1,21 +1,16 @@
 // Lecturer → create assignments and see how many students have submitted.
 import {
-  db,
+  supabase,
   requireAuth,
   esc,
   fmtDate,
+  dateOnly,
   isOverdue,
   toast,
   setMessage,
   friendlyError,
   fetchAll,
 } from "./common.js";
-import {
-  addDoc,
-  collection,
-  getDocs,
-  serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const form = document.getElementById("assignment-form");
 const message = document.getElementById("assignment-message");
@@ -38,16 +33,16 @@ form.addEventListener("submit", async (e) => {
   setMessage(message, "Creating assignment…");
 
   try {
-    await addDoc(collection(db, "assignments"), {
+    const { error } = await supabase.from("assignments").insert({
       title,
       subject,
       description,
-      dueDate,
-      totalMarks: marksRaw ? Number(marksRaw) : null,
-      createdBy: user.uid,
-      createdByName: profile.displayName || user.email,
-      createdAt: serverTimestamp(),
+      due_date: dueDate || null,
+      total_marks: marksRaw ? Number(marksRaw) : null,
+      created_by: user.id,
+      created_by_name: profile.full_name || user.email,
     });
+    if (error) throw error;
 
     form.reset();
     setMessage(message, "");
@@ -67,8 +62,9 @@ async function load() {
 
   try {
     assignments = await fetchAll("assignments");
-    const snap = await getDocs(collection(db, "submissions"));
-    submissions = snap.docs.map((d) => d.data());
+    const { data, error } = await supabase.from("submissions").select("assignment_id");
+    if (error) throw error;
+    submissions = data || [];
   } catch (err) {
     listEl.innerHTML = `<div class="empty-state">${esc(friendlyError(err))}</div>`;
     return;
@@ -80,7 +76,7 @@ async function load() {
   }
 
   const counts = submissions.reduce((acc, s) => {
-    acc[s.assignmentId] = (acc[s.assignmentId] || 0) + 1;
+    acc[s.assignment_id] = (acc[s.assignment_id] || 0) + 1;
     return acc;
   }, {});
 
@@ -88,12 +84,10 @@ async function load() {
 }
 
 function card(a, count) {
-  const overdue = isOverdue(a.dueDate);
-  const pill = a.dueDate
-    ? `<span class="status-pill ${overdue ? "danger" : "success"}">${
-        overdue ? "Closed" : "Open"
-      }</span>`
-    : `<span class="status-pill success">Open</span>`;
+  const overdue = isOverdue(a.due_date);
+  const pill = `<span class="status-pill ${overdue ? "danger" : "success"}">${
+    overdue ? "Closed" : "Open"
+  }</span>`;
 
   return `
     <article class="assignment-card">
@@ -104,9 +98,9 @@ function card(a, count) {
       <h3>${esc(a.title)}</h3>
       <p>${esc(a.description)}</p>
       <div class="breadcrumbs">
-        Due ${a.dueDate ? esc(a.dueDate) : "—"}
-        ${a.totalMarks ? ` • ${esc(a.totalMarks)} marks` : ""}
-        • Created ${fmtDate(a.createdAt)}
+        Due ${a.due_date ? esc(dateOnly(a.due_date)) : "—"}
+        ${a.total_marks ? ` • ${esc(a.total_marks)} marks` : ""}
+        • Created ${fmtDate(a.created_at)}
       </div>
       <div class="quick-actions">
         <span class="status-pill ${count ? "success" : "warning"}">

@@ -1,6 +1,6 @@
-# 🏫 JSS Tailoring Akademi — Firebase Learning Portal
+# 🏫 JSS Tailoring Akademi — Supabase Learning Portal
 
-A working education platform built on **Firebase**, using the JSS Tailoring Akademi
+A working education platform built on **Supabase**, using the JSS Tailoring Akademi
 design system. Two roles, one codebase, no build step.
 
 | Role | What they can do |
@@ -30,50 +30,52 @@ student-assignments.html   Read briefs, submit work in a modal
 
 ## Tech
 
-- **Firebase Authentication** — email/password sign-in.
-- **Cloud Firestore** — users, materials, assignments, submissions.
-- **Firebase Storage** — optional file attachments for materials and submissions.
-- **Firebase Hosting** — serves the static site.
+- **Supabase Auth** — email/password sign-in.
+- **Supabase Postgres** — `profiles`, `materials`, `assignments`, `submissions`.
+- **Row Level Security** — the database, not the client, decides who can do what.
+- **Supabase Storage** — private buckets for material and submission files.
 
-Plain ES modules loaded from the Firebase CDN. No bundler, no framework, no `npm install`.
+Plain ES modules loading `@supabase/supabase-js` from a CDN. No bundler, no
+framework, no `npm install`.
 
 ## Data model
 
+See [`schema.sql`](schema.sql) for the full definition.
+
 ```
-users/{uid}        { displayName, email, role, createdAt }
-materials/{id}     { title, subject, description, content,
-                     fileUrl?, fileName?, fileSize?, filePath?,
-                     createdBy, createdByName, createdAt }
-assignments/{id}   { title, subject, description, dueDate, totalMarks,
-                     createdBy, createdByName, createdAt }
-submissions/{id}   { assignmentId, assignmentTitle, studentId, studentName,
-                     content, fileUrl?, fileName?, fileSize?, filePath?,
-                     submittedAt }
+profiles     (id → auth.users, full_name, email, role, created_at)
+materials    (id, title, subject, description, content,
+              file_path, file_name, file_size,
+              created_by → profiles, created_by_name, created_at)
+assignments  (id, title, subject, description, due_date, total_marks,
+              created_by → profiles, created_by_name, created_at)
+submissions  (id, assignment_id → assignments, assignment_title,
+              student_id → profiles, student_name, content,
+              file_path, file_name, file_size, submitted_at,
+              unique(assignment_id, student_id))
 ```
 
-`role` on the user's profile is what the security rules read to decide who may
-create materials/assignments (lecturers) and who may create submissions (students).
+`role` on the profile row is what the RLS policies read to decide who may create
+materials and assignments (lecturers) and who may create submissions (students).
 
 ## Setup
 
-1. **Create a Firebase project** at <https://console.firebase.google.com>.
+1. **Create a project** at <https://supabase.com/dashboard>.
 
-2. **Add a Web app**, then paste the generated config into
-   [`js/firebase-config.js`](js/firebase-config.js), replacing the placeholders.
+2. **Run the schema.** SQL Editor → New query → paste all of
+   [`schema.sql`](schema.sql) → Run. This creates the tables, the sign-up
+   trigger, every RLS policy, and both storage buckets. It's safe to re-run.
 
-3. **Enable the services** in the console:
-   - **Authentication → Sign-in method → Email/Password → Enable**
-   - **Firestore Database → Create database** (production mode — rules are in this repo)
-   - **Storage → Get started** *(optional — only needed for file attachments)*
+3. **Add your keys.** Settings → API, then paste the Project URL and the
+   `anon` public key into [`js/supabase-config.js`](js/supabase-config.js).
 
-4. **Deploy the rules:**
+   The anon key is designed to be public — RLS is what protects your data.
 
-   ```bash
-   npm install -g firebase-tools
-   firebase login
-   firebase use --add          # pick your project
-   firebase deploy --only firestore:rules,storage
-   ```
+4. **Turn off email confirmation** *(recommended while you're testing)*.
+   Authentication → Sign In / Providers → Email → toggle off **Confirm email**.
+
+   Leave it on and the app will still work: after signing up you'll be told to
+   check your inbox, and you log in once you've clicked the link.
 
 ## Run locally
 
@@ -84,15 +86,12 @@ directly with `file://` will not work.
 npx serve .
 # or
 python3 -m http.server 5000
-# or
-firebase serve --only hosting
 ```
 
 ## Deploy
 
-```bash
-firebase deploy
-```
+It's a static site, so any static host works — drop the folder on Netlify,
+Vercel, Cloudflare Pages, or GitHub Pages. There's nothing to build.
 
 ## Try it out
 
@@ -104,12 +103,12 @@ firebase deploy
 
 ## Notes & current limits
 
-- **Storage is optional.** Typed notes and text submissions work on the free Spark
-  plan. File attachments need Storage enabled (Blaze plan on newer projects); if it
-  isn't enabled the app shows a friendly message instead of breaking.
-- **Everyone sees everything.** There are no course enrolments yet — all materials
-  and assignments are visible to all signed-in users. Adding a `courseId` to the
-  documents and the rules is the natural next step.
-- **One submission per assignment.** The student UI hides the submit button after
-  turning work in; there's no re-submit or edit flow yet.
+- **Files are private.** Both storage buckets are private; the app mints a
+  short-lived signed URL when someone clicks Download, so no permanent public
+  link to student work ever exists.
+- **Everyone sees everything.** There are no course enrolments yet — all
+  materials and assignments are visible to every signed-in user. Adding a
+  `course_id` column plus a membership table is the natural next step.
+- **One submission per assignment**, enforced by a unique constraint in the
+  database. There's no re-submit or edit flow yet.
 - **No grading.** Lecturers can read submissions but not yet score them.

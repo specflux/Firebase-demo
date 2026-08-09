@@ -7,6 +7,7 @@ import {
   friendlyError,
   fetchAll,
   downloadText,
+  wireFileDownloads,
   toast,
 } from "./common.js";
 
@@ -28,7 +29,7 @@ function render() {
   const term = (searchEl.value || "").toLowerCase().trim();
   const rows = term
     ? materials.filter((m) =>
-        [m.title, m.subject, m.description, m.content, m.createdByName]
+        [m.title, m.subject, m.description, m.content, m.created_by_name]
           .join(" ")
           .toLowerCase()
           .includes(term)
@@ -54,10 +55,11 @@ function render() {
       toast("Notes downloaded");
     });
   });
+  wireFileDownloads(listEl);
 }
 
 function card(m) {
-  const kind = m.fileName ? m.fileName.split(".").pop().toUpperCase() : "Notes";
+  const kind = m.file_name ? m.file_name.split(".").pop().toUpperCase() : "Notes";
   return `
     <article class="material-card">
       <div class="hero-card-top">
@@ -67,13 +69,13 @@ function card(m) {
       <h3>${esc(m.title)}</h3>
       ${m.description ? `<p>${esc(m.description)}</p>` : ""}
       ${m.content ? `<pre class="note-body">${esc(m.content)}</pre>` : ""}
-      <div class="breadcrumbs">Lecturer • ${esc(m.createdByName)} • ${fmtDate(m.createdAt)}${
-        m.fileSize ? ` • ${fmtBytes(m.fileSize)}` : ""
+      <div class="breadcrumbs">Lecturer • ${esc(m.created_by_name)} • ${fmtDate(m.created_at)}${
+        m.file_size ? ` • ${fmtBytes(m.file_size)}` : ""
       }</div>
       <div class="quick-actions">
         ${
-          m.fileUrl
-            ? `<a class="btn btn-primary" href="${esc(m.fileUrl)}" target="_blank" rel="noopener">Download file</a>`
+          m.file_path
+            ? `<button class="btn btn-primary" data-file="${esc(m.file_path)}" data-bucket="materials">Download file</button>`
             : ""
         }
         ${m.content ? `<button class="btn btn-secondary" data-notes="${esc(m.id)}">Download notes</button>` : ""}

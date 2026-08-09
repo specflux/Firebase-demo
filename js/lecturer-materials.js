@@ -1,6 +1,6 @@
 // Lecturer → upload and browse learning materials.
 import {
-  db,
+  supabase,
   requireAuth,
   esc,
   fmtDate,
@@ -11,13 +11,9 @@ import {
   fetchAll,
   uploadFile,
   downloadText,
+  wireFileDownloads,
   initDropzone,
 } from "./common.js";
-import {
-  addDoc,
-  collection,
-  serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const form = document.getElementById("material-form");
 const message = document.getElementById("material-message");
@@ -27,13 +23,9 @@ const searchEl = document.getElementById("material-search");
 const fileInput = document.getElementById("file-input");
 const preview = document.getElementById("file-preview");
 
-let profile;
-let user;
-let materials = [];
+const { user, profile } = await requireAuth("lecturer");
 
-const { user: u, profile: p } = await requireAuth("lecturer");
-user = u;
-profile = p;
+let materials = [];
 
 initDropzone({
   area: document.getElementById("upload-area"),
@@ -69,18 +61,18 @@ form.addEventListener("submit", async (e) => {
   setMessage(message, file ? "Uploading file…" : "Publishing…");
 
   try {
-    const fileData = file ? await uploadFile(`materials/${user.uid}`, file) : {};
+    const fileData = file ? await uploadFile("materials", user.id, file) : {};
 
-    await addDoc(collection(db, "materials"), {
+    const { error } = await supabase.from("materials").insert({
       title,
       subject,
       description,
       content,
       ...fileData,
-      createdBy: user.uid,
-      createdByName: profile.displayName || user.email,
-      createdAt: serverTimestamp(),
+      created_by: user.id,
+      created_by_name: profile.full_name || user.email,
     });
+    if (error) throw error;
 
     form.reset();
     preview.style.display = "none";
@@ -131,10 +123,11 @@ function render() {
       if (m) downloadText(`${m.title || "notes"}.txt`, m.content);
     });
   });
+  wireFileDownloads(listEl);
 }
 
 function card(m) {
-  const kind = m.fileName ? m.fileName.split(".").pop().toUpperCase() : "Notes";
+  const kind = m.file_name ? m.file_name.split(".").pop().toUpperCase() : "Notes";
   return `
     <article class="material-card">
       <div class="hero-card-top">
@@ -144,13 +137,13 @@ function card(m) {
       <h3>${esc(m.title)}</h3>
       ${m.description ? `<p>${esc(m.description)}</p>` : ""}
       ${m.content ? `<pre class="note-body">${esc(m.content)}</pre>` : ""}
-      <div class="breadcrumbs">${esc(m.createdByName)} • ${fmtDate(m.createdAt)}${
-        m.fileSize ? ` • ${fmtBytes(m.fileSize)}` : ""
+      <div class="breadcrumbs">${esc(m.created_by_name)} • ${fmtDate(m.created_at)}${
+        m.file_size ? ` • ${fmtBytes(m.file_size)}` : ""
       }</div>
       <div class="quick-actions">
         ${
-          m.fileUrl
-            ? `<a class="btn btn-primary" href="${esc(m.fileUrl)}" target="_blank" rel="noopener">Download file</a>`
+          m.file_path
+            ? `<button class="btn btn-primary" data-file="${esc(m.file_path)}" data-bucket="materials">Download file</button>`
             : ""
         }
         ${m.content ? `<button class="btn btn-secondary" data-notes="${esc(m.id)}">Download notes</button>` : ""}

@@ -1,25 +1,8 @@
 // Shared helpers used by every page: auth guard, page chrome, formatting,
-// toasts, and Firestore/Storage utilities.
-import { auth, db, storage } from "./firebase-config.js";
-import {
-  onAuthStateChanged,
-  signOut,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {
-  doc,
-  getDoc,
-  getDocs,
-  collection,
-  query,
-  orderBy,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import {
-  ref,
-  uploadBytes,
-  getDownloadURL,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
+// toasts, and Supabase data/storage utilities.
+import { supabase } from "./supabase-config.js";
 
-export { auth, db, storage };
+export { supabase };
 
 /* ------------------------------------------------------------------ *
  * Formatting                                                          *
@@ -36,7 +19,13 @@ export function esc(value) {
   }[c]));
 }
 
-/** Firestore Timestamp (or date-ish value) -> "12 Aug 2026". */
+function toDate(value) {
+  if (!value) return null;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** Postgres timestamptz -> "12 Aug 2026". */
 export function fmtDate(value) {
   const d = toDate(value);
   if (!d) return "—";
@@ -59,18 +48,16 @@ export function fmtRelative(value) {
   return fmtDate(value);
 }
 
-function toDate(value) {
-  if (!value) return null;
-  if (typeof value.toDate === "function") return value.toDate();
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? null : d;
-}
-
 /** A due date is "overdue" once the day has fully passed. */
 export function isOverdue(dueDate) {
   if (!dueDate) return false;
-  const due = new Date(`${dueDate}T23:59:59`);
+  const due = new Date(`${String(dueDate).slice(0, 10)}T23:59:59`);
   return !Number.isNaN(due.getTime()) && due.getTime() < Date.now();
+}
+
+/** Render a date column as plain YYYY-MM-DD. */
+export function dateOnly(value) {
+  return value ? String(value).slice(0, 10) : "";
 }
 
 export function initials(name) {
@@ -83,10 +70,10 @@ export function initials(name) {
 }
 
 export function fmtBytes(bytes) {
-  if (!bytes && bytes !== 0) return "";
+  if (bytes === null || bytes === undefined || bytes === "") return "";
   const units = ["B", "KB", "MB", "GB"];
   let i = 0;
-  let n = bytes;
+  let n = Number(bytes);
   while (n >= 1024 && i < units.length - 1) {
     n /= 1024;
     i += 1;
@@ -95,7 +82,7 @@ export function fmtBytes(bytes) {
 }
 
 /* ------------------------------------------------------------------ *
- * Toast                                                               *
+ * Feedback                                                            *
  * ------------------------------------------------------------------ */
 
 export function toast(message) {
@@ -115,78 +102,124 @@ export function setMessage(el, text, kind = "") {
   if (kind) el.classList.add(kind);
 }
 
-/** Turn a Firebase error into something a human can read. */
+/** Turn a Supabase/Postgres error into something a human can read. */
 export function friendlyError(err) {
+  const raw = String(err?.message || err || "Something went wrong.");
   const code = err?.code || "";
-  const map = {
-    "auth/invalid-credential": "Incorrect email or password.",
-    "auth/invalid-email": "That email address doesn't look right.",
-    "auth/user-not-found": "No account found with that email.",
-    "auth/wrong-password": "Incorrect email or password.",
-    "auth/email-already-in-use": "An account with that email already exists.",
-    "auth/weak-password": "Password must be at least 6 characters.",
-    "auth/too-many-requests": "Too many attempts. Please try again shortly.",
-    "auth/network-request-failed": "Network problem — check your connection.",
-    "permission-denied": "You don't have permission to do that.",
-    "storage/unauthorized": "File uploads aren't enabled for this account yet.",
-    "storage/retry-limit-exceeded": "Upload timed out. Please try again.",
-  };
-  if (map[code]) return map[code];
-  return String(err?.message || "Something went wrong.")
-    .replace(/^Firebase:\s*/, "")
-    .replace(/\s*\(auth\/[^)]+\)\.?$/, "");
+
+  if (code === "23505" || /duplicate key/i.test(raw)) {
+    return "You've already submitted this one.";
+  }
+  if (code === "42501" || /row-level security|violates row-level/i.test(raw)) {
+    return "You don't have permission to do that.";
+  }
+  if (/Invalid login credentials/i.test(raw)) return "Incorrect email or password.";
+  if (/Email not confirmed/i.test(raw)) {
+    return "Please confirm your email address first — check your inbox.";
+  }
+  if (/User already registered/i.test(raw)) {
+    return "An account with that email already exists.";
+  }
+  if (/Password should be at least/i.test(raw)) {
+    return "Password must be at least 6 characters.";
+  }
+  if (/Bucket not found/i.test(raw)) {
+    return "File storage isn't set up yet — run schema.sql to create the buckets.";
+  }
+  if (/Failed to fetch|NetworkError/i.test(raw)) {
+    return "Network problem — check your connection and Supabase URL.";
+  }
+  return raw;
 }
 
 /* ------------------------------------------------------------------ *
  * Auth guard + page chrome                                            *
  * ------------------------------------------------------------------ */
 
+export function homeFor(role) {
+  return role === "lecturer" ? "lecturer-dashboard.html" : "student-dashboard.html";
+}
+
 /**
  * Gate a page behind sign-in and (optionally) a role.
  * Resolves with { user, profile } once the visitor is allowed to be here;
  * otherwise redirects and never resolves.
  */
-export function requireAuth(requiredRole) {
-  return new Promise((resolve) => {
-    onAuthStateChanged(auth, async (user) => {
-      if (!user) {
-        window.location.replace("login.html");
-        return;
-      }
+export async function requireAuth(requiredRole) {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
 
-      let profile;
-      try {
-        const snap = await getDoc(doc(db, "users", user.uid));
-        profile = snap.exists() ? snap.data() : null;
-      } catch (err) {
-        console.error("Failed to load profile", err);
-      }
+  if (!session) {
+    window.location.replace("login.html");
+    return new Promise(() => {});
+  }
 
-      if (!profile) {
-        // Signed in but no profile document — nothing sensible to show.
-        await signOut(auth);
-        window.location.replace("login.html?error=profile");
-        return;
-      }
+  const user = session.user;
+  const profile = await loadProfile(user);
 
-      if (requiredRole && profile.role !== requiredRole) {
-        window.location.replace(homeFor(profile.role));
-        return;
-      }
+  if (!profile) {
+    await supabase.auth.signOut();
+    window.location.replace("login.html?error=profile");
+    return new Promise(() => {});
+  }
 
-      paintChrome(user, profile);
-      resolve({ user, profile });
-    });
+  if (requiredRole && profile.role !== requiredRole) {
+    window.location.replace(homeFor(profile.role));
+    return new Promise(() => {});
+  }
+
+  // Bounce to the login page if the session ends in another tab.
+  supabase.auth.onAuthStateChange((event) => {
+    if (event === "SIGNED_OUT") window.location.replace("login.html");
   });
+
+  paintChrome(user, profile);
+  return { user, profile };
 }
 
-export function homeFor(role) {
-  return role === "lecturer" ? "lecturer-dashboard.html" : "student-dashboard.html";
+/**
+ * Read the caller's profile row. The `handle_new_user` trigger normally
+ * creates it at sign-up; if that trigger is missing we fall back to
+ * building it from the user's auth metadata so the app still works.
+ */
+export async function loadProfile(user) {
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("*")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Failed to load profile", error);
+    return null;
+  }
+  if (data) return data;
+
+  const meta = user.user_metadata || {};
+  const fallback = {
+    id: user.id,
+    full_name: meta.full_name || user.email,
+    email: user.email,
+    role: meta.role === "lecturer" ? "lecturer" : "student",
+  };
+
+  const { data: created, error: insertError } = await supabase
+    .from("profiles")
+    .insert(fallback)
+    .select()
+    .single();
+
+  if (insertError) {
+    console.error("Failed to create profile", insertError);
+    return null;
+  }
+  return created;
 }
 
 /** Fill in the user chip, wire logout, highlight the active nav link. */
 function paintChrome(user, profile) {
-  const name = profile.displayName || user.email;
+  const name = profile.full_name || user.email;
 
   document.querySelectorAll("[data-user-name]").forEach((el) => {
     el.textContent = name;
@@ -201,15 +234,14 @@ function paintChrome(user, profile) {
   document.querySelectorAll("[data-logout]").forEach((el) => {
     el.addEventListener("click", async (e) => {
       e.preventDefault();
-      await signOut(auth);
+      await supabase.auth.signOut();
       window.location.replace("login.html");
     });
   });
 
   const here = window.location.pathname.split("/").pop() || "index.html";
   document.querySelectorAll(".sidebar-nav a").forEach((link) => {
-    const target = link.getAttribute("href");
-    link.classList.toggle("active", target === here);
+    link.classList.toggle("active", link.getAttribute("href") === here);
   });
 
   const year = document.getElementById("year");
@@ -220,23 +252,63 @@ function paintChrome(user, profile) {
  * Data helpers                                                        *
  * ------------------------------------------------------------------ */
 
-/** Read a whole collection, newest first. */
-export async function fetchAll(name, field = "createdAt") {
-  const snap = await getDocs(query(collection(db, name), orderBy(field, "desc")));
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+/** Read a whole table, newest first. Throws so callers can show the error. */
+export async function fetchAll(table, orderColumn = "created_at") {
+  const { data, error } = await supabase
+    .from(table)
+    .select("*")
+    .order(orderColumn, { ascending: false });
+  if (error) throw error;
+  return data || [];
 }
 
-/** Upload a file to Storage and return metadata to save alongside the doc. */
-export async function uploadFile(pathPrefix, file) {
+/**
+ * Upload to a private bucket. Returns the columns to store on the row —
+ * the path, not a URL, because links are signed on demand at download time.
+ */
+export async function uploadFile(bucket, folder, file) {
   const safeName = file.name.replace(/[^\w.\-]+/g, "_");
-  const path = `${pathPrefix}/${Date.now()}_${safeName}`;
-  await uploadBytes(ref(storage, path), file);
-  return {
-    fileUrl: await getDownloadURL(ref(storage, path)),
-    fileName: file.name,
-    fileSize: file.size,
-    filePath: path,
-  };
+  const path = `${folder}/${Date.now()}_${safeName}`;
+
+  const { error } = await supabase.storage
+    .from(bucket)
+    .upload(path, file, { cacheControl: "3600", upsert: false });
+  if (error) throw error;
+
+  return { file_path: path, file_name: file.name, file_size: file.size };
+}
+
+/** Mint a short-lived signed URL for a private file. */
+export async function signedUrl(bucket, path, seconds = 120) {
+  const { data, error } = await supabase.storage
+    .from(bucket)
+    .createSignedUrl(path, seconds);
+  if (error) throw error;
+  return data.signedUrl;
+}
+
+/**
+ * Wire up any `[data-file]` download buttons inside a container.
+ * Each button carries the bucket and object path; the URL is signed on click
+ * so nothing long-lived is ever embedded in the page.
+ */
+export function wireFileDownloads(container) {
+  container.querySelectorAll("[data-file]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const original = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Preparing…";
+      try {
+        const url = await signedUrl(btn.dataset.bucket, btn.dataset.file);
+        window.open(url, "_blank", "noopener");
+      } catch (err) {
+        toast(friendlyError(err));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = original;
+      }
+    });
+  });
 }
 
 /** Download a text note as a .txt file, no server round-trip needed. */
