@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EduPortal — Login</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body class="auth-body">
+  <main class="auth-card">
+    <h1 class="brand">📚 EduPortal</h1>
+    <p class="subtitle">Learning materials &amp; assignments</p>
+
+    <div class="tabs">
+      <button id="tab-login" class="tab active" type="button">Log in</button>
+      <button id="tab-signup" class="tab" type="button">Sign up</button>
+    </div>
+
+    <!-- Login form -->
+    <form id="login-form" class="form">
+      <label>
+        Email
+        <input type="email" id="login-email" required autocomplete="email" />
+      </label>
+      <label>
+        Password
+        <input type="password" id="login-password" required autocomplete="current-password" />
+      </label>
+      <button type="submit" class="btn primary">Log in</button>
+    </form>
+
+    <!-- Signup form -->
+    <form id="signup-form" class="form hidden">
+      <label>
+        Full name
+        <input type="text" id="signup-name" required autocomplete="name" />
+      </label>
+      <label>
+        Email
+        <input type="email" id="signup-email" required autocomplete="email" />
+      </label>
+      <label>
+        Password
+        <input type="password" id="signup-password" required minlength="6" autocomplete="new-password" />
+      </label>
+      <label>
+        I am a…
+        <select id="signup-role" required>
+          <option value="student">Student</option>
+          <option value="lecturer">Lecturer</option>
+        </select>
+      </label>
+      <button type="submit" class="btn primary">Create account</button>
+    </form>
+
+    <p id="auth-message" class="message"></p>
+  </main>
+
+  <script type="module" src="js/auth.js"></script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EduPortal — Dashboard</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand-sm">📚 EduPortal</span>
+    <div class="topbar-right">
+      <span id="user-info" class="user-info"></span>
+      <button id="logout-btn" class="btn ghost" type="button">Log out</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ===================== LECTURER VIEW ===================== -->
+    <section id="lecturer-view" class="hidden">
+      <h2>Lecturer dashboard</h2>
+
+      <div class="grid">
+        <div class="panel">
+          <h3>Upload material</h3>
+          <form id="material-form" class="form">
+            <label>
+              Title
+              <input type="text" id="material-title" required />
+            </label>
+            <label>
+              Description
+              <input type="text" id="material-desc" />
+            </label>
+            <label>
+              Notes (dummy notes / text content)
+              <textarea id="material-content" rows="4" placeholder="Type your lecture notes here…"></textarea>
+            </label>
+            <label>
+              Or attach a file (optional)
+              <input type="file" id="material-file" />
+            </label>
+            <button type="submit" class="btn primary">Upload material</button>
+          </form>
+        </div>
+
+        <div class="panel">
+          <h3>Create assignment</h3>
+          <form id="assignment-form" class="form">
+            <label>
+              Title
+              <input type="text" id="assignment-title" required />
+            </label>
+            <label>
+              Instructions
+              <textarea id="assignment-desc" rows="4" required></textarea>
+            </label>
+            <label>
+              Due date
+              <input type="date" id="assignment-due" />
+            </label>
+            <button type="submit" class="btn primary">Create assignment</button>
+          </form>
+        </div>
+      </div>
+
+      <h3>Materials</h3>
+      <div id="lecturer-materials" class="list"></div>
+
+      <h3>Assignments &amp; submissions</h3>
+      <div id="lecturer-assignments" class="list"></div>
+    </section>
+
+    <!-- ===================== STUDENT VIEW ===================== -->
+    <section id="student-view" class="hidden">
+      <h2>Student dashboard</h2>
+
+      <h3>Course materials</h3>
+      <div id="student-materials" class="list"></div>
+
+      <h3>Assignments</h3>
+      <div id="student-assignments" class="list"></div>
+    </section>
+  </main>
+
+  <p id="dash-message" class="message container"></p>
+
+  <script type="module" src="js/dashboard.js"></script>
+</body>
+</html>
